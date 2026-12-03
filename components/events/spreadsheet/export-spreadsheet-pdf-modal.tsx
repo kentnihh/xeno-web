@@ -45,7 +45,7 @@ export function ExportSpreadsheetPdfModal({
 }: ExportSpreadsheetPdfModalProps) {
   const [selectedSheetNames, setSelectedSheetNames] = useState<string[]>([]);
   const [includeFamilyData, setIncludeFamilyData] = useState(false);
-  const [orientation, setOrientation] = useState<"landscape" | "portrait">("landscape");
+  const [orientation, setOrientation] = useState<"landscape" | "portrait">("portrait");
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
