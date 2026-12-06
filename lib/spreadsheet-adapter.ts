@@ -52,7 +52,7 @@ export function normalizeCellForFortuneSheet(cell: any): any {
     if (clone.m === undefined || clone.m === null) clone.m = text;
   }
 
-  // If text contains newline characters (\n or \r\n), ensure FortuneSheet inlineStr & text-wrap
+  // If text contains newline characters, ensure FortuneSheet inlineStr & text-wrap
   if (typeof text === "string" && (text.includes("\n") || text.includes("\r"))) {
     // FortuneSheet uses \r\n internally for inline string rendering
     const normalizedText = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\n/g, "\r\n");
@@ -69,7 +69,6 @@ export function normalizeCellForFortuneSheet(cell: any): any {
       if (clone.ct.s.length === 0) {
         clone.ct.s = [{ v: normalizedText, fs: clone.fs || 11 }];
       } else {
-        // Ensure child strings preserve normalized text
         clone.ct.s = clone.ct.s.map((s: any) => ({
           ...s,
           v: typeof s?.v === "string" ? s.v.replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\n/g, "\r\n") : s?.v,

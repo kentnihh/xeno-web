@@ -52,7 +52,13 @@ export function ExportSpreadsheetPdfModal({
   const [error, setError] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
   const [isCreatingLink, setIsCreatingLink] = useState(false);
-  const [publicLink, setPublicLink] = useState<{ url: string; expiresAt: string } | null>(null);
+  const [publicLink, setPublicLink] = useState<{
+    url: string;
+    expiresAt: string;
+    sheetNames: string[];
+    includeFamilyData: boolean;
+    isExpired: boolean;
+  } | null>(null);
   const [linkCopied, setLinkCopied] = useState(false);
 
   useEffect(() => {
@@ -69,6 +75,33 @@ export function ExportSpreadsheetPdfModal({
       setLinkCopied(false);
     }
   }, [isOpen]);
+
+  // Load the existing public link (one per event) whenever the modal opens
+  useEffect(() => {
+    if (!isOpen || !eventId) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const { getEventPdfLink } = await import(
+          "@/app/(dashboard)/events/pdf-link-actions"
+        );
+        const info = await getEventPdfLink(eventId);
+        if (cancelled || !info) return;
+        setPublicLink({
+          url: `${window.location.origin}/p/pdf/${info.token}`,
+          expiresAt: info.expiresAt,
+          sheetNames: info.sheetNames,
+          includeFamilyData: info.includeFamilyData,
+          isExpired: info.isExpired,
+        });
+      } catch (err) {
+        console.warn("[ExportPdf] load existing public link failed:", err);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, eventId]);
 
   // Handle ESC key and backdrop body scroll lock
   useEffect(() => {
@@ -135,6 +168,9 @@ export function ExportSpreadsheetPdfModal({
         setPublicLink({
           url: `${window.location.origin}/p/pdf/${res.token}`,
           expiresAt: res.expiresAt,
+          sheetNames: res.sheetNames,
+          includeFamilyData: res.includeFamilyData,
+          isExpired: false,
         });
       }
     } catch (err) {
@@ -283,25 +319,8 @@ export function ExportSpreadsheetPdfModal({
 
           {eventId && (
             <div className="rounded-xl border border-border bg-muted/30 p-3 space-y-2">
-              <div className="flex items-center justify-between gap-3">
-                <p className="text-[11px] text-muted-foreground leading-snug">
-                  Buat link publik untuk customer. Berlaku sampai akhir H+1 setelah acara.
-                </p>
-                <button
-                  type="button"
-                  id="create-public-pdf-link-btn"
-                  onClick={handleCreatePublicLink}
-                  disabled={totalSelectedCount === 0 || isCreatingLink || isGenerating}
-                  className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#007aff] text-white hover:bg-[#0066d6] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                >
-                  {isCreatingLink ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Link2 className="w-3.5 h-3.5" />
-                  )}
-                  Buat Link Publik
-                </button>
-              </div>
+              <p className="text-[11px] font-semibold text-foreground">Link Publik Customer</p>
+
               {publicLink && (
                 <div className="space-y-1.5">
                   <div className="flex items-center gap-2">
@@ -320,8 +339,11 @@ export function ExportSpreadsheetPdfModal({
                       {linkCopied ? "Tersalin" : "Salin"}
                     </button>
                   </div>
-                  <p className="text-[10px] text-muted-foreground">
-                    Kedaluwarsa:{" "}
+                  <p
+                    className={`text-[10px] ${publicLink.isExpired ? "text-rose-600 dark:text-rose-400 font-semibold" : "text-muted-foreground"
+                      }`}
+                  >
+                    {publicLink.isExpired ? "Sudah kedaluwarsa: " : "Kedaluwarsa: "}
                     {new Date(publicLink.expiresAt).toLocaleString("id-ID", {
                       timeZone: "Asia/Jakarta",
                       dateStyle: "long",
@@ -329,8 +351,37 @@ export function ExportSpreadsheetPdfModal({
                     })}{" "}
                     WIB
                   </p>
+                  <p className="text-[10px] text-muted-foreground">
+                    Isi saat ini:{" "}
+                    {[
+                      ...publicLink.sheetNames,
+                      ...(publicLink.includeFamilyData ? ["Data Keluarga"] : []),
+                    ].join(", ") || "-"}
+                  </p>
                 </div>
               )}
+
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-[11px] text-muted-foreground leading-snug">
+                  {publicLink
+                    ? "Pilih sheet di bawah lalu klik Perbarui. Alamat link tidak berubah."
+                    : "Pilih sheet di bawah lalu buat link. Berlaku sampai akhir H+1 setelah acara."}
+                </p>
+                <button
+                  type="button"
+                  id="create-public-pdf-link-btn"
+                  onClick={handleCreatePublicLink}
+                  disabled={totalSelectedCount === 0 || isCreatingLink || isGenerating}
+                  className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#007aff] text-white hover:bg-[#0066d6] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                >
+                  {isCreatingLink ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Link2 className="w-3.5 h-3.5" />
+                  )}
+                  {publicLink ? "Perbarui Isi Link" : "Buat Link Publik"}
+                </button>
+              </div>
             </div>
           )}
 

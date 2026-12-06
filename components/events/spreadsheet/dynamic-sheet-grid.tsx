@@ -550,6 +550,55 @@ export const DynamicSheetGrid = forwardRef<DynamicSheetGridHandle, DynamicSheetG
         }
       };
 
+      // Wrap stray text nodes in the rich-text editor into <span> runs before FortuneSheet
+      // commits. updateCell() rebuilds ct.s only from <span> elements, so text typed outside
+      // a span (e.g. after Ctrl+Enter) is otherwise dropped.
+      const wrapStrayText = () => {
+        const editor = document.getElementById("luckysheet-rich-text-editor");
+        if (!editor) return;
+        const spans = Array.from(editor.querySelectorAll<HTMLElement>("span"));
+        const refSpan = spans[spans.length - 1] || null;
+        const css = refSpan ? refSpan.style.cssText : "";
+
+        // Only touch direct children that live outside <span> runs.
+        const children = Array.from(editor.childNodes);
+        const hasStray = children.some(
+          (n) =>
+            (n.nodeType === Node.TEXT_NODE && (n.textContent || "") !== "") ||
+            (n.nodeType === Node.ELEMENT_NODE && (n as HTMLElement).tagName === "BR")
+        );
+        if (!hasStray) return;
+
+        // Fold stray <br> and text that follow a span into that span's text as "\n".
+        let current: HTMLElement | null = null;
+        children.forEach((n) => {
+          if (n.nodeType === Node.ELEMENT_NODE && (n as HTMLElement).tagName === "SPAN") {
+            current = n as HTMLElement;
+            return;
+          }
+          let chunk = "";
+          if (n.nodeType === Node.ELEMENT_NODE && (n as HTMLElement).tagName === "BR") chunk = "\n";
+          else if (n.nodeType === Node.TEXT_NODE) chunk = n.textContent || "";
+          else return;
+          if (chunk === "") return;
+          if (!current) {
+            current = document.createElement("span");
+            current.style.cssText = css;
+            editor.insertBefore(current, n);
+          }
+          current.appendChild(document.createTextNode(chunk));
+          n.parentNode?.removeChild(n);
+        });
+      };
+
+      const handleCommitKeydown = (e: KeyboardEvent) => {
+        if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) wrapStrayText();
+        if (e.key === "Tab") wrapStrayText();
+      };
+      const handleCommitMouseDown = () => wrapStrayText();
+
+      document.addEventListener("keydown", handleCommitKeydown, true);
+      document.addEventListener("mousedown", handleCommitMouseDown, true);
       container.addEventListener("dblclick", handleDblClick, true);
       container.addEventListener("mousedown", handleMouseDown, true);
       window.addEventListener("mousemove", handleMouseMove, true);
@@ -557,13 +606,15 @@ export const DynamicSheetGrid = forwardRef<DynamicSheetGridHandle, DynamicSheetG
       container.addEventListener("input", handleInput, true);
 
       return () => {
+        document.removeEventListener("keydown", handleCommitKeydown, true);
+        document.removeEventListener("mousedown", handleCommitMouseDown, true);
         container.removeEventListener("dblclick", handleDblClick, true);
         container.removeEventListener("mousedown", handleMouseDown, true);
         window.removeEventListener("mousemove", handleMouseMove, true);
         window.removeEventListener("mouseup", handleWindowMouseUp, true);
         container.removeEventListener("input", handleInput, true);
       };
-    }, []);
+    }, [mounted]);
 
     // Initialize initialSheets ONCE on mount for this sheet key.
     // FortuneSheet operates as an uncontrolled component managing its internal canvas state.
@@ -718,6 +769,10 @@ export const DynamicSheetGrid = forwardRef<DynamicSheetGridHandle, DynamicSheetG
       (newSheets: Sheet[]) => {
         if (!newSheets || newSheets.length === 0) return;
         latestSheetRef.current = newSheets[0];
+        (window as any).__dumpCell = (r: number, c: number) => {
+          const cell: any = (latestSheetRef.current as any)?.data?.[r]?.[c];
+          console.log("cell =", JSON.stringify(cell));
+        };
         (window as any).__dumpMerge = () => {
           const s: any = latestSheetRef.current;
           console.log("config.merge =", JSON.stringify(s?.config?.merge));
@@ -744,8 +799,13 @@ export const DynamicSheetGrid = forwardRef<DynamicSheetGridHandle, DynamicSheetG
               if (sheet?.data?.[r]?.[c]) {
                 const cell = sheet.data[r][c];
                 const text = extractCellText(cell);
-                if (typeof text === "string" && (text.includes("\n") || text.includes("\r"))) {
-                  cell.tb = "2";
+                if (
+                  typeof text === "string" &&
+                  (text.includes("\n") || text.includes("\r")) &&
+                  String((cell as any).tb) !== "2"
+                ) {
+                  // Cells are frozen by FortuneSheet; mutate via the official API.
+                  workbookRef.current.setCellFormat(r, c, "tb", "2");
                 }
               }
             }
