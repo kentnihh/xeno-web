@@ -90,6 +90,9 @@ export function EventSpreadsheetTabs({
     initialSheets[0]?.sheet_name || "CHECKLIST"
   );
   const [saveStatus, setSaveStatus] = useState<"idle" | "saved" | "saving" | "error">("idle");
+  const [hasConflict, setHasConflict] = useState(false);
+  const savingRef = useRef(false);
+  const [lastSavedAt, setLastSavedAt] = useState<Record<string, number>>({});
   const [statusMessage, setStatusMessage] = useState<string>("");
   const [deletingSheet, setDeletingSheet] = useState<EventSheet | null>(null);
   const [resettingSheetName, setResettingSheetName] = useState<string | null>(null);
@@ -122,7 +125,15 @@ export function EventSpreadsheetTabs({
       setSheets((prev) => {
         return initialSheets.map((is) => {
           const current = prev.find((p) => p.sheet_name === is.sheet_name);
-          return current ? { ...is, data: current.data } : is;
+          // Keep the local version together with the local data. Taking the server's
+          // version would hide other people's changes from the conflict check.
+          return current
+            ? ({
+              ...is,
+              data: current.data,
+              version: (current as any).version ?? (is as any).version,
+            } as any)
+            : is;
         });
       });
     }
@@ -185,6 +196,10 @@ export function EventSpreadsheetTabs({
 
   const handleTabClick = (nextSheetName: string) => {
     if (nextSheetName === activeTabName) return;
+    // Autosave may not have fired yet: flush pending edits of the sheet we are leaving.
+    if (canManage && !hasConflict && consumeUnsavedChanges()) {
+      handleManualSaveRef.current({ silent: true });
+    }
     setStatusMessage("");
     setSaveStatus("idle");
     // Commit any pending (unsaved) grid data into in-memory sheets before switching tabs
@@ -256,27 +271,36 @@ export function EventSpreadsheetTabs({
 
   // Manual save: reads the current spreadsheet state from the ref and persists it ONCE.
   // This is the ONLY path that triggers a network request for sheet data.
-  const handleManualSave = async () => {
+  const handleManualSave = async (opts?: { silent?: boolean }) => {
+    const silent = opts?.silent === true;
     if (!activeSheet) return;
+    if (savingRef.current) return;
+    savingRef.current = true;
 
     // 1. Force blur active cell input to trigger FortuneSheet internal blur/change commit
-    if (typeof window !== "undefined" && document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
+    // Silent (autosave) must never touch the cell being edited.
+    if (!silent) {
+      if (typeof window !== "undefined" && document.activeElement instanceof HTMLElement) {
+        document.activeElement.blur();
+      }
+      gridRef.current?.exitEditMode?.();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      setStatusMessage("");
+      setSaveStatus("saving");
     }
-
-    // Invoke explicit exitEditMode if exposed on ref
-    gridRef.current?.exitEditMode?.();
-
-    // 2. Allow event loop / React state to flush internal cell value
-    await new Promise((resolve) => setTimeout(resolve, 50));
-
-    setStatusMessage("");
-    setSaveStatus("saving");
 
     // 3. Now safely retrieve the latest committed sheet data
     const rawData = gridRef.current?.getData() || activeSheet.data;
     // Intercept data and sanitize newline characters & formatting for safe JSON payload serialization
-    const currentData = sanitizeSheetData(rawData);
+    let currentData: ReturnType<typeof sanitizeSheetData>;
+    try {
+      currentData = sanitizeSheetData(rawData);
+    } catch {
+      savingRef.current = false;
+      setSaveStatus("error");
+      setStatusMessage("Gagal memproses data lembar kerja");
+      return;
+    }
 
     startTransition(async () => {
       try {
@@ -284,17 +308,29 @@ export function EventSpreadsheetTabs({
           eventId,
           activeSheet.sheet_name,
           currentData,
-          activeSheet.order_index
+          activeSheet.order_index,
+          (activeSheet as any).version ?? 1
         );
+        savingRef.current = false;
+        if (res.conflict) {
+          setHasConflict(true);
+          setSaveStatus("error");
+          setStatusMessage("Ada perubahan dari orang lain. Klik Segarkan untuk memuat versi terbaru.");
+          return;
+        }
         if (res.success) {
+          setHasConflict(false);
+          setLastSavedAt((prev) => ({ ...prev, [activeSheet.sheet_name]: Date.now() }));
           setSheets((prev) =>
             prev.map((s) =>
-              s.sheet_name === activeSheet.sheet_name ? { ...s, data: currentData } : s
+              s.sheet_name === activeSheet.sheet_name
+                ? { ...s, data: currentData, ...(res.version ? { version: res.version } : {}) } as any
+                : s
             )
           );
           setSaveStatus("saved");
           setStatusMessage("Perubahan berhasil disimpan");
-          setToast("Lembar kerja berhasil disimpan.");
+          if (!silent) setToast("Lembar kerja berhasil disimpan.");
           if (typeof window !== "undefined") {
             const merged = sheets.map((s) =>
               s.sheet_name === activeSheet.sheet_name ? { ...s, data: currentData } : s
@@ -306,6 +342,7 @@ export function EventSpreadsheetTabs({
             setStatusMessage("");
           }, 2500);
         } else {
+          savingRef.current = false;
           setSaveStatus("error");
           setStatusMessage(res.error || "Gagal menyimpan");
           setTimeout(() => {
@@ -314,6 +351,7 @@ export function EventSpreadsheetTabs({
           }, 3500);
         }
       } catch {
+        savingRef.current = false;
         setSaveStatus("error");
         setStatusMessage("Gagal menghubungi server");
         setTimeout(() => {
@@ -324,10 +362,84 @@ export function EventSpreadsheetTabs({
     });
   };
 
+  // Autosave: poll for edits (FortuneSheet has no change prop here) and save when idle.
+  const lastSavedJsonRef = useRef<string>("");
+  const lastActivityRef = useRef(0);
+  // Returns true (and moves the baseline) only when the grid differs from the last snapshot.
+  const consumeUnsavedChanges = () => {
+    const raw = gridRef.current?.getData();
+    if (!raw || lastSavedJsonRef.current === "") return false;
+    try {
+      const json = JSON.stringify((raw as any).celldata ?? (raw as any).data ?? raw);
+      if (json === lastSavedJsonRef.current) return false;
+      lastSavedJsonRef.current = json;
+      return true;
+    } catch {
+      return false;
+    }
+  };
   const handleManualSaveRef = useRef(handleManualSave);
   useEffect(() => {
     handleManualSaveRef.current = handleManualSave;
   }, [handleManualSave]);
+
+  // Track last typing so autosave never fires while the user is typing.
+  useEffect(() => {
+    const mark = () => {
+      lastActivityRef.current = Date.now();
+    };
+    window.addEventListener("keydown", mark, true);
+    window.addEventListener("input", mark, true);
+    window.addEventListener("compositionupdate", mark, true);
+    return () => {
+      window.removeEventListener("keydown", mark, true);
+      window.removeEventListener("input", mark, true);
+      window.removeEventListener("compositionupdate", mark, true);
+    };
+  }, []);
+
+  // Autosave: every 4s compare current grid data with last snapshot; save if changed.
+  useEffect(() => {
+    if (!canManage || !activeSheet) return;
+    lastSavedJsonRef.current = "";
+    const timer = setInterval(() => {
+
+      if (savingRef.current || hasConflict || isRefreshing) return;
+      if (Date.now() - lastActivityRef.current < 3000) return; // user is typing
+      const raw = gridRef.current?.getData();
+
+      if (!raw) return;
+      let json = "";
+      try {
+        json = JSON.stringify((raw as any).celldata ?? (raw as any).data ?? raw);
+      } catch {
+        return;
+      }
+      if (lastSavedJsonRef.current === "") {
+        lastSavedJsonRef.current = json; // first snapshot = baseline, no save
+        return;
+      }
+
+      if (json !== lastSavedJsonRef.current) {
+        lastSavedJsonRef.current = json;
+        handleManualSaveRef.current({ silent: true });
+      }
+    }, 4000);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canManage, activeSheet?.sheet_name, hasConflict, isRefreshing]);
+
+  // Save when the tab is hidden (switching tabs / minimizing)
+  useEffect(() => {
+    if (!canManage) return;
+    const onHide = () => {
+      if (document.visibilityState !== "hidden" || hasConflict) return;
+      if (!consumeUnsavedChanges()) return;
+      handleManualSaveRef.current({ silent: true });
+    };
+    document.addEventListener("visibilitychange", onHide);
+    return () => document.removeEventListener("visibilitychange", onHide);
+  }, [canManage, hasConflict]);
 
   // Global spreadsheet save shortcut: Ctrl+S / Cmd+S, and Ctrl+Enter / Cmd+Enter when not editing a cell
   useEffect(() => {
@@ -421,6 +533,9 @@ export function EventSpreadsheetTabs({
     startTransition(async () => {
       await deleteEventSheet(eventId, oldName);
       await saveEventSheet(eventId, nextName, sheet.data, sheet.order_index);
+      setSheets((prev) =>
+        prev.map((s) => (s.sheet_name === nextName ? ({ ...s, version: 1 } as any) : s))
+      );
       setToast("Nama sheet berhasil diubah.");
       router.refresh();
     });
@@ -458,6 +573,9 @@ export function EventSpreadsheetTabs({
     startTransition(async () => {
       const res = await saveEventSheet(eventId, copyName, duplicatedSheet.data, nextOrder);
       if (res.success) {
+        setSheets((prev) =>
+          prev.map((s) => (s.sheet_name === copyName ? ({ ...s, version: 1 } as any) : s))
+        );
         setToast(`Sheet "${copyName}" berhasil diduplikasi.`);
         router.refresh();
       }
@@ -549,7 +667,14 @@ export function EventSpreadsheetTabs({
             prev.map((s) => (s.sheet_name === sheetName ? { ...s, data: tpl.data } : s))
           );
           setGridRevision((v) => v + 1);
-          await saveEventSheet(eventId, sheetName, tpl.data);
+          const resetRes = await saveEventSheet(eventId, sheetName, tpl.data);
+          if (resetRes.success && resetRes.version) {
+            setSheets((prev) =>
+              prev.map((s) =>
+                s.sheet_name === sheetName ? ({ ...s, version: resetRes.version } as any) : s
+              )
+            );
+          }
           setSaveStatus("saved");
           setStatusMessage("Lembar kerja berhasil direset");
           setToast("Lembar kerja berhasil direset.");
@@ -570,9 +695,25 @@ export function EventSpreadsheetTabs({
     }
   };
 
+  const formatSavedTime = (value: number | string) => {
+    const d = new Date(value);
+    if (isNaN(d.getTime())) return "";
+    const time = d.toLocaleTimeString("id-ID", {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+    const isToday = d.toDateString() === new Date().toDateString();
+    return isToday
+      ? time
+      : `${d.toLocaleDateString("id-ID", { day: "2-digit", month: "short" })} ${time}`;
+  };
+
   const handleRefresh = () => {
     if (isRefreshing || saveStatus === "saving") return;
     setIsRefreshing(true);
+    setHasConflict(false);
+    setLastSavedAt({});
     setStatusMessage("");
     setSaveStatus("idle");
 
@@ -901,7 +1042,7 @@ export function EventSpreadsheetTabs({
           {canManage && (
             <button
               type="button"
-              onClick={handleManualSave}
+              onClick={() => handleManualSave()}
               disabled={saveStatus === "saving" || isRefreshing}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#007aff] hover:bg-[#0066d6] text-white text-[11px] font-semibold transition-all cursor-pointer active:scale-[0.97] disabled:opacity-60 disabled:cursor-not-allowed shadow-xs"
             >
@@ -919,12 +1060,46 @@ export function EventSpreadsheetTabs({
               <span>{statusMessage || "Perubahan berhasil disimpan"}</span>
             </span>
           )}
-          {saveStatus === "error" && (
+          {hasConflict && (
+            <div
+              role="alert"
+              className="fixed top-4 left-1/2 -translate-x-1/2 z-[100] w-[min(92vw,560px)] rounded-lg border-2 border-rose-500 bg-rose-50 dark:bg-rose-950 text-rose-900 dark:text-rose-100 shadow-2xl p-4 flex items-start gap-3"
+            >
+              <AlertCircle className="w-6 h-6 shrink-0 text-rose-600" />
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-bold">Perubahan belum tersimpan!</p>
+                <p className="text-xs mt-1">
+                  Lembar kerja ini sudah diubah orang lain. Autosave dihentikan supaya data mereka
+                  tidak tertimpa. Muat versi terbaru untuk melanjutkan. Perubahanmu yang belum
+                  tersimpan di lembar ini akan hilang, jadi salin dulu kalau perlu.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleRefresh}
+                disabled={isRefreshing}
+                className="shrink-0 rounded-md bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold px-3 py-2 disabled:opacity-60"
+              >
+                {isRefreshing ? "Memuat..." : "Muat versi terbaru"}
+              </button>
+            </div>
+          )}
+          {saveStatus === "error" && !hasConflict && (
             <span className="inline-flex items-center gap-1 text-[11px] text-rose-500 font-medium" title={statusMessage}>
               <AlertCircle className="w-3 h-3 text-rose-500" />
               <span>{statusMessage || "Gagal menyimpan"}</span>
             </span>
           )}
+          {saveStatus !== "saving" && saveStatus !== "saved" && activeSheet && (() => {
+            const ts =
+              lastSavedAt[activeSheet.sheet_name] ?? (activeSheet as any).updated_at;
+            const label = ts ? formatSavedTime(ts) : "";
+            return label ? (
+              <span className="text-[11px] text-muted-foreground">
+                Terakhir disimpan {label}
+              </span>
+            ) : null;
+          })()}
         </div>
       </div>
 
@@ -963,7 +1138,7 @@ export function EventSpreadsheetTabs({
             showGridLines={showGridLines}
             isFullscreen={isFullscreen}
             zoomRatio={zoomRatio}
-            onSaveShortcut={handleManualSave}
+            onSaveShortcut={() => handleManualSave()}
           />
         )
       )}

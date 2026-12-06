@@ -43,8 +43,9 @@ export async function saveEventSheet(
   eventId: string,
   sheetName: string,
   sheetData: SheetData,
-  orderIndex?: number
-): Promise<{ success: boolean; error?: string }> {
+  orderIndex?: number,
+  expectedVersion?: number
+): Promise<{ success: boolean; error?: string; conflict?: boolean; version?: number }> {
   try {
     await requirePermission("events:sheets:manage");
 
@@ -61,7 +62,7 @@ export async function saveEventSheet(
     // Check if the sheet already exists to preserve existing sort_order & order_index
     const { data: existing } = await supabase
       .from("event_sheets")
-      .select("id, sort_order, order_index")
+      .select("id, sort_order, order_index, version")
       .eq("event_id", eventId)
       .eq("sheet_name", sheetName)
       .maybeSingle();
@@ -69,19 +70,41 @@ export async function saveEventSheet(
     if (existing?.id) {
       // Content update: Only update data, sheet_name, and updated_at.
       // Strictly DO NOT modify sort_order or order_index so tab position remains fixed!
-      const { error } = await supabase
+      const currentVersion = (existing as any).version ?? 1;
+      if (expectedVersion !== undefined && expectedVersion !== currentVersion) {
+        return {
+          success: false,
+          conflict: true,
+          version: currentVersion,
+          error: "Lembar kerja sudah diubah orang lain. Muat versi terbaru dulu.",
+        };
+      }
+
+      const { data: updated, error } = await supabase
         .from("event_sheets")
         .update({
           sheet_name: sheetName,
           data: sanitizedData,
           updated_at: now,
+          version: currentVersion + 1,
         })
-        .eq("id", existing.id);
+        .eq("id", existing.id)
+        .eq("version", currentVersion)
+        .select("version");
 
       if (error) {
         console.warn(`[saveEventSheet] Error updating sheet "${sheetName}":`, error.message);
         return { success: false, error: error.message };
       }
+      if (!updated || updated.length === 0) {
+        return {
+          success: false,
+          conflict: true,
+          error: "Lembar kerja sudah diubah orang lain. Muat versi terbaru dulu.",
+        };
+      }
+      revalidatePath(`/events/${eventId}`);
+      return { success: true, version: updated[0].version };
     } else {
       // New sheet insertion: compute next sort_order if not provided
       let finalOrder = orderIndex ?? 0;
