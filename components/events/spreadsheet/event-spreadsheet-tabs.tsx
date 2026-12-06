@@ -638,7 +638,7 @@ export function EventSpreadsheetTabs({
       }
     >
       {/* Tab Bar with pinned controls */}
-      <div className="flex items-center justify-between border-y border-border bg-muted/40 dark:bg-zinc-900/40 shrink-0">
+      <div className="flex flex-col border-y border-border bg-muted/40 dark:bg-zinc-900/40 shrink-0">
         {/* Horizontally scrollable Sheet Tabs */}
         {!isMounted ? (
           <div className="flex items-center overflow-x-auto scrollbar-none py-1 px-1 min-w-0 flex-1">
@@ -647,11 +647,10 @@ export function EventSpreadsheetTabs({
               return (
                 <div key={sheet.id || sheet.sheet_name} className="relative flex items-center shrink-0">
                   <div
-                    className={`flex items-center gap-1.5 px-3.5 py-2 text-xs transition-colors rounded-lg cursor-pointer ${
-                      isActive
-                        ? "bg-card text-[#007aff] font-bold shadow-xs border border-border/80"
-                        : "text-zinc-700 dark:text-zinc-300 font-medium hover:bg-black/5 dark:hover:bg-white/5"
-                    }`}
+                    className={`flex items-center gap-1.5 px-3.5 py-2 text-xs transition-colors rounded-lg cursor-pointer ${isActive
+                      ? "bg-card text-[#007aff] font-bold shadow-xs border border-border/80"
+                      : "text-zinc-700 dark:text-zinc-300 font-medium hover:bg-black/5 dark:hover:bg-white/5"
+                      }`}
                   >
                     <button
                       type="button"
@@ -688,19 +687,17 @@ export function EventSpreadsheetTabs({
                           <div
                             ref={draggableProvided.innerRef}
                             {...draggableProvided.draggableProps}
-                            className={`relative flex items-center shrink-0 mr-1 select-none transition-shadow ${
-                              snapshot.isDragging
-                                ? "opacity-90 z-50 shadow-lg ring-2 ring-[#007aff]/50 rounded-lg bg-card"
-                                : ""
-                            }`}
+                            className={`relative flex items-center shrink-0 mr-1 select-none transition-shadow ${snapshot.isDragging
+                              ? "opacity-90 z-50 shadow-lg ring-2 ring-[#007aff]/50 rounded-lg bg-card"
+                              : ""
+                              }`}
                             style={draggableProvided.draggableProps.style}
                           >
                             <div
-                              className={`flex items-center gap-1 px-2.5 py-1.5 text-xs transition-colors rounded-lg cursor-pointer ${
-                                isActive
-                                  ? "bg-card text-[#007aff] font-bold shadow-xs border border-border/80"
-                                  : "text-zinc-700 dark:text-zinc-300 font-medium hover:bg-black/5 dark:hover:bg-white/5 border border-transparent"
-                              }`}
+                              className={`flex items-center gap-1 px-2.5 py-1.5 text-xs transition-colors rounded-lg cursor-pointer ${isActive
+                                ? "bg-card text-[#007aff] font-bold shadow-xs border border-border/80"
+                                : "text-zinc-700 dark:text-zinc-300 font-medium hover:bg-black/5 dark:hover:bg-white/5 border border-transparent"
+                                }`}
                             >
                               {canManage && (
                                 <span
@@ -740,8 +737,8 @@ export function EventSpreadsheetTabs({
                                       <Copy className="w-4 h-4 mr-2" /> Duplikat Sheet
                                     </DropdownMenuItem>
                                     {INITIAL_EVENT_SHEETS.some((t) => t.name.toLowerCase() === sheet.sheet_name.toLowerCase()) &&
-                                    !sheet.sheet_name.toLowerCase().includes("(salinan") &&
-                                    !sheet.sheet_name.toLowerCase().includes("(copy") ? (
+                                      !sheet.sheet_name.toLowerCase().includes("(salinan") &&
+                                      !sheet.sheet_name.toLowerCase().includes("(copy") ? (
                                       <DropdownMenuItem onClick={() => handleResetSheet(sheet.sheet_name)}>
                                         <RotateCcw className="w-4 h-4 mr-2 text-amber-500" /> Reset ke Master
                                       </DropdownMenuItem>
@@ -790,16 +787,15 @@ export function EventSpreadsheetTabs({
         )}
 
         {/* Pinned Action Controls: Gridlines, Zoom, Fullscreen, Refresh, Save & Status */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 px-3 py-1 border-l border-border/80 bg-background/50">
+        <div className="flex items-center gap-1.5 sm:gap-2 px-3 py-1.5 border-t border-border/80 bg-background/50 overflow-x-auto scrollbar-none w-full [&>*]:shrink-0">
           {/* 1. Show/Hide Gridlines Toggle */}
           <button
             type="button"
             onClick={handleToggleGridlines}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer border ${
-              showGridLines
-                ? "bg-[#007aff]/10 text-[#007aff] border-[#007aff]/30 hover:bg-[#007aff]/20"
-                : "bg-muted text-muted-foreground border-border hover:text-foreground hover:bg-muted/80"
-            }`}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer border ${showGridLines
+              ? "bg-[#007aff]/10 text-[#007aff] border-[#007aff]/30 hover:bg-[#007aff]/20"
+              : "bg-muted text-muted-foreground border-border hover:text-foreground hover:bg-muted/80"
+              }`}
             title={showGridLines ? "Sembunyikan Garis Grid" : "Tampilkan Garis Grid"}
           >
             <Grid3X3 className="w-3.5 h-3.5" />
@@ -848,11 +844,10 @@ export function EventSpreadsheetTabs({
                     key={preset.value}
                     type="button"
                     onClick={() => handleSelectZoomPreset(preset.value)}
-                    className={`w-full text-left px-3 py-1.5 text-[11px] font-medium transition-colors hover:bg-muted cursor-pointer flex items-center justify-between ${
-                      Math.abs(zoomRatio - preset.value) < 0.01
-                        ? "text-[#007aff] font-bold bg-[#007aff]/5"
-                        : "text-foreground"
-                    }`}
+                    className={`w-full text-left px-3 py-1.5 text-[11px] font-medium transition-colors hover:bg-muted cursor-pointer flex items-center justify-between ${Math.abs(zoomRatio - preset.value) < 0.01
+                      ? "text-[#007aff] font-bold bg-[#007aff]/5"
+                      : "text-foreground"
+                      }`}
                   >
                     <span>{preset.label}</span>
                     {Math.abs(zoomRatio - preset.value) < 0.01 && (
@@ -868,11 +863,10 @@ export function EventSpreadsheetTabs({
           <button
             type="button"
             onClick={() => setIsFullscreen((v) => !v)}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer border shadow-2xs ${
-              isFullscreen
-                ? "bg-[#007aff]/10 text-[#007aff] border-[#007aff]/30 hover:bg-[#007aff]/20"
-                : "bg-card hover:bg-muted text-foreground border-border hover:border-border/80"
-            }`}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer border shadow-2xs ${isFullscreen
+              ? "bg-[#007aff]/10 text-[#007aff] border-[#007aff]/30 hover:bg-[#007aff]/20"
+              : "bg-card hover:bg-muted text-foreground border-border hover:border-border/80"
+              }`}
             title={isFullscreen ? "Keluar dari Layar Penuh (Esc)" : "Mode Layar Penuh (Fullscreen)"}
           >
             {isFullscreen ? (
