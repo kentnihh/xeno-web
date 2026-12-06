@@ -13,6 +13,8 @@ import {
   Columns,
   Rows,
   Users,
+  Link2,
+  Copy,
 } from "lucide-react";
 import type { EventSheet, EventPublicForm } from "@/types/database";
 
@@ -49,6 +51,9 @@ export function ExportSpreadsheetPdfModal({
   const [isGenerating, setIsGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
+  const [isCreatingLink, setIsCreatingLink] = useState(false);
+  const [publicLink, setPublicLink] = useState<{ url: string; expiresAt: string } | null>(null);
+  const [linkCopied, setLinkCopied] = useState(false);
 
   useEffect(() => {
     setMounted(true);
@@ -60,6 +65,8 @@ export function ExportSpreadsheetPdfModal({
       setSelectedSheetNames([]);
       setIncludeFamilyData(false);
       setError(null);
+      setPublicLink(null);
+      setLinkCopied(false);
     }
   }, [isOpen]);
 
@@ -105,6 +112,49 @@ export function ExportSpreadsheetPdfModal({
   };
 
   const totalSelectedCount = selectedSheetNames.length + (includeFamilyData ? 1 : 0);
+
+  const handleCreatePublicLink = async () => {
+    if (!eventId || totalSelectedCount === 0 || isCreatingLink) return;
+    setIsCreatingLink(true);
+    setError(null);
+    setPublicLink(null);
+    setLinkCopied(false);
+    try {
+      const { createEventPdfLink } = await import(
+        "@/app/(dashboard)/events/pdf-link-actions"
+      );
+      const res = await createEventPdfLink({
+        eventId,
+        sheetNames: selectedSheetNames,
+        includeFamilyData,
+        orientation,
+      });
+      if (!res.success) {
+        setError(res.error);
+      } else {
+        setPublicLink({
+          url: `${window.location.origin}/p/pdf/${res.token}`,
+          expiresAt: res.expiresAt,
+        });
+      }
+    } catch (err) {
+      console.error("[ExportPdf] create public link failed:", err);
+      setError("Gagal membuat link publik. Silakan coba kembali.");
+    } finally {
+      setIsCreatingLink(false);
+    }
+  };
+
+  const handleCopyLink = async () => {
+    if (!publicLink) return;
+    try {
+      await navigator.clipboard.writeText(publicLink.url);
+      setLinkCopied(true);
+      setTimeout(() => setLinkCopied(false), 2000);
+    } catch {
+      setError("Gagal menyalin link. Salin manual dari kolom di atas.");
+    }
+  };
 
   const handleDownload = async () => {
     if (totalSelectedCount === 0 || isGenerating) return;
@@ -228,6 +278,59 @@ export function ExportSpreadsheetPdfModal({
           {error && (
             <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-600 dark:text-rose-400 text-xs font-semibold">
               {error}
+            </div>
+          )}
+
+          {eventId && (
+            <div className="rounded-xl border border-border bg-muted/30 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-[11px] text-muted-foreground leading-snug">
+                  Buat link publik untuk customer. Berlaku sampai akhir H+1 setelah acara.
+                </p>
+                <button
+                  type="button"
+                  id="create-public-pdf-link-btn"
+                  onClick={handleCreatePublicLink}
+                  disabled={totalSelectedCount === 0 || isCreatingLink || isGenerating}
+                  className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-[#007aff] text-white hover:bg-[#0066d6] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                >
+                  {isCreatingLink ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Link2 className="w-3.5 h-3.5" />
+                  )}
+                  Buat Link Publik
+                </button>
+              </div>
+              {publicLink && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    <input
+                      readOnly
+                      value={publicLink.url}
+                      onFocus={(e) => e.currentTarget.select()}
+                      className="flex-1 min-w-0 rounded-lg border border-border bg-card px-2.5 py-1.5 text-[11px] font-mono text-foreground"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleCopyLink}
+                      className="shrink-0 inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-border bg-card hover:bg-muted transition-colors cursor-pointer"
+                    >
+                      {linkCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      {linkCopied ? "Tersalin" : "Salin"}
+                    </button>
+                  </div>
+                  <p className="text-[10px] text-muted-foreground">
+                    Kedaluwarsa:{" "}
+                    {new Date(publicLink.expiresAt).toLocaleString("id-ID", {
+                      timeZone: "Asia/Jakarta",
+                      dateStyle: "long",
+                      timeStyle: "short",
+                    })}{" "}
+                    WIB
+                  </p>
+                </div>
+              )}
             </div>
           )}
 
